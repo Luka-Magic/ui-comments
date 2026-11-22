@@ -1,0 +1,17 @@
+{
+  "name": "ui-comments",
+  "version": "0.1.0",
+  "private": true,
+  "description": "動いている Web アプリの上に重ね、要素を指してコメントし、Claude Code とやり取りする道具",
+  "type": "module",
+  "bin": { "ui-comments": "src/cli.mjs" },
+  "scripts": {
+    "serve": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1"
+  },
+  "license": "MIT"
+}

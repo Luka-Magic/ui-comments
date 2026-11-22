@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ja">
+<head><meta charset="utf-8"><title>試験ページ</title>
+<style>
+  body { font-family: sans-serif; margin: 0; padding: 24px; }
+  .toolbar { display: inline-flex; gap: 8px; padding: 6px; border: 1px solid #ccc; }
+  .toolbar button { width: 80px; height: 32px; }
+  #save { margin-left: 120px; width: 90px; height: 32px; }
+  canvas { display: block; margin-top: 40px; border: 1px solid #999; }
+</style></head>
+<body>
+  <header>
+    <div class="toolbar" id="toolbar"><button id="b1">拡大</button><button id="b2">縮小</button><button id="b3">並べ替え</button></div>
+    <button id="save">保存</button>
+    <span>押した回数 <output id="count">0</output></span>
+  </header>
+  <canvas id="view" aria-label="3D 表示" width="320" height="160"></canvas>
+  <script>document.getElementById("save").addEventListener("click", () => { const o = document.getElementById("count"); o.textContent = String(Number(o.textContent) + 1); });</script>
+  <script src="{{API}}/overlay.js" data-project="fixture"></script>
+</body>
+</html>
