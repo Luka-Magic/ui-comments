@@ -9,10 +9,11 @@ import { runCli } from "../cli-helper.mjs";
 
 const FIX = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
-export async function setup() {
+/** @param {{ dispatch?: string[] }} [opts] */
+export async function setup(opts = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "uic-e2e-"));
   const dir = path.join(root, ".ui-comments");
-  let api = await startServer({ dir, port: 0 });
+  let api = await startServer({ dir, port: 0, dispatch: opts.dispatch });
   const apiPort = api.port;
   const site = createServer((req, res) => {
     const name = new URL(req.url ?? "/", "http://x").pathname.replace(/^\//, "") || "index.html";
@@ -26,7 +27,7 @@ export async function setup() {
     url, dir,
     cli: (...args) => runCli(dir, ...args),
     async stopApi() { await api.close(); },
-    async startApi() { api = await startServer({ dir, port: apiPort }); },
+    async startApi() { api = await startServer({ dir, port: apiPort, dispatch: opts.dispatch }); },
     /** スレッドのファイルを直接置く(時刻などを固定したいとき) */
     seed(thread) {
       mkdirSync(path.join(dir, "threads"), { recursive: true });

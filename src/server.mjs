@@ -5,12 +5,14 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createFileStore, threadId } from "./store.mjs";
+import { createFileStore, isThreadId, threadId } from "./store.mjs";
+import { createDispatcher, parseCommand } from "./dispatch.mjs";
 import * as T from "./threads.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MAX_BODY = 64 * 1024;
 const LOCAL = ["127.0.0.1", "localhost"];
+const MAX_DISPATCH = 200;
 
 const hostnameOf = (value) => {
   try {
@@ -49,10 +51,22 @@ async function readJson(req) {
   return body;
 }
 
-/** 外へ出すスレッド(元に戻す用の控えは出さない) */
-const view = ({ lastDeleted, ...t }) => (lastDeleted ? { ...t, undo: lastDeleted.message.id } : t);
+/** 外へ出すスレッド(元に戻す用の控えは出さない。状態を添える) */
+const view = ({ lastDeleted, ...t }) => ({ ...t, ...(lastDeleted ? { undo: lastDeleted.message.id } : {}), status: T.statusOf(t) });
 
-function routes(store) {
+/** 送るスレッドの id(1 件以上、重なりは除く) */
+function cleanIds(ids) {
+  if (!Array.isArray(ids) || ids.length === 0) throw new T.RuleError("送るスレッドの ids を配列で送ってください", 400);
+  if (ids.length > MAX_DISPATCH) throw new T.RuleError(`一度に送れるのは ${MAX_DISPATCH} 件までです`, 400);
+  if (!ids.every(isThreadId)) throw new T.RuleError("スレッドの id が正しくありません", 400);
+  return [...new Set(ids)];
+}
+
+/**
+ * @param {ReturnType<typeof createFileStore>} store
+ * @param {ReturnType<typeof createDispatcher> | null} dispatcher
+ */
+function routes(store, dispatcher) {
   // 同じスレッドへの書き込みが重ならないよう、書き込みは 1 本ずつ通す
   let chain = Promise.resolve();
   const serial = (fn) => {
@@ -68,8 +82,32 @@ function routes(store) {
       }),
     );
 
+  /** Open のものだけに送った時刻を付け、送る先へ積む */
+  const dispatch = (ids) =>
+    serial(async () => {
+      const at = new Date().toISOString();
+      const sent = [];
+      try {
+        for (const id of ids) {
+          const saved = await store.updateThread(id, (t) => (t && T.statusOf(t) === "open" ? T.markDispatched(t, at) : null));
+          if (saved?.dispatchedAt === at) sent.push(saved);
+        }
+      } catch (e) {
+        // 途中で書けなくなったら、印を付けた分を Open に戻してから断る(Running のまま残さない)
+        await revertFailed(store)(sent.map((t) => ({ id: t.id, at }))).catch((err) => process.stderr.write(`[ui-comments] 送信の取り消しに失敗: ${err?.stack ?? err}\n`));
+        throw e;
+      }
+      if (!sent.length) throw new T.RuleError("送れるコメントがありません(まだ送っていない返事待ちだけを送れます)", 409);
+      dispatcher.enqueue(sent.map((t) => ({ id: t.id, number: t.number, at })));
+      return [200, { dispatched: sent.map((t) => t.number), threads: sent.map(view) }];
+    });
+
   return [
-    ["GET", /^\/api\/threads$/, async () => [200, { threads: (await store.listThreads()).map(view) }]],
+    ["GET", /^\/api\/threads$/, async () => [200, { threads: (await store.listThreads()).map(view), dispatch: Boolean(dispatcher) }]],
+    ["POST", /^\/api\/threads\/dispatch$/, async (_m, body) => {
+      if (!dispatcher) throw new T.RuleError("送る先が設定されていません(サーバーの --dispatch)", 409);
+      return dispatch(cleanIds(body.ids));
+    }],
     ["POST", /^\/api\/threads$/, async (_m, body) =>
       serial(async () => {
         // 同じ下書き(clientId)が重ねて届いたら、前に作ったものを返す
@@ -90,12 +128,36 @@ function routes(store) {
   ];
 }
 
+/** 送る先が失敗したら、その送信の分を Open に戻す */
+const revertFailed = (store) => async (batch) => {
+  for (const { id, at } of batch) {
+    await store.updateThread(id, (t) => {
+      if (!t) return null;
+      const next = T.markDispatchFailed(t, at);
+      return next === t ? null : next;
+    });
+  }
+};
+
+/** 前のサーバーが送ったまま落ちた Running は、送る先がもう居ないので Open に戻す(送り直せるように) */
+async function clearStaleRunning(store) {
+  for (const t of await store.listThreads()) {
+    if (T.statusOf(t) !== "running") continue;
+    await store.updateThread(t.id, (cur) => (cur && T.statusOf(cur) === "running" ? T.clearDispatched(cur) : null));
+  }
+}
+
 /**
- * @param {{ dir: string, port?: number, hosts?: string[], store?: ReturnType<typeof createFileStore> }} opts
+ * @param {{ dir: string, port?: number, hosts?: string[], store?: ReturnType<typeof createFileStore>,
+ *   dispatch?: string | string[] | null, dispatchTimeoutMs?: number, dispatchKillGraceMs?: number }} opts
+ *   dispatch: 「送信」で起動するコマンド(シェルを通さない)。無ければ送信はできない
  */
-export async function startServer({ dir, port = 4319, hosts = [], store = createFileStore(dir) }) {
+export async function startServer({ dir, port = 4319, hosts = [], store = createFileStore(dir), dispatch = null, dispatchTimeoutMs, dispatchKillGraceMs }) {
   const allowed = allowedHosts(hosts);
-  const table = routes(store);
+  const command = parseCommand(dispatch);
+  const dispatcher = command ? createDispatcher({ command, dir: path.resolve(dir), onFailed: revertFailed(store), timeoutMs: dispatchTimeoutMs, killGraceMs: dispatchKillGraceMs }) : null;
+  await clearStaleRunning(store);
+  const table = routes(store, dispatcher);
   const overlayFile = path.join(HERE, "overlay.js");
 
   const server = createServer(async (req, res) => {
@@ -145,7 +207,7 @@ export async function startServer({ dir, port = 4319, hosts = [], store = create
   });
   return {
     port: server.address().port,
-    close: () => new Promise((resolve) => { server.closeAllConnections?.(); server.close(() => resolve()); }),
+    close: () => new Promise((resolve) => { dispatcher?.close(); server.closeAllConnections?.(); server.close(() => resolve()); }),
   };
 }
 
@@ -158,6 +220,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const dir = path.resolve(arg("dir", ".ui-comments"));
   const port = Number(arg("port", process.env.UI_COMMENTS_PORT ?? 4319));
   const hosts = (arg("hosts", process.env.UI_COMMENTS_HOSTS ?? "") ?? "").split(",");
-  const s = await startServer({ dir, port, hosts });
-  process.stdout.write(`ui-comments: http://127.0.0.1:${s.port}/overlay.js (保存先: ${dir})\n`);
+  const dispatch = arg("dispatch", process.env.UI_COMMENTS_DISPATCH ?? "");
+  const s = await startServer({ dir, port, hosts, dispatch });
+  process.stdout.write(`ui-comments: http://127.0.0.1:${s.port}/overlay.js (保存先: ${dir}${parseCommand(dispatch) ? `、送信: ${dispatch}` : ""})\n`);
 }

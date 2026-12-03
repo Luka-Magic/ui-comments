@@ -61,7 +61,7 @@ test("P3 ユーザーはなぞってまとめて指せる", async ({ page }) => 
   await page.mouse.up();
   await expect(composer(page)).toContainText("3 つの要素");
   const chips = composer(page).locator(".chip");
-  await expect(chips).toHaveText(["button「拡大」", "button「縮小」", "button「並べ替え」"]);
+  await expect(chips).toHaveText(["button「3D」", "button「平面図」", "button「視点を戻す」"]);
 });
 
 test("P4 少しだけ動いたドラッグは 1 つを指す", async ({ page }) => {
