@@ -37,6 +37,9 @@
   const lastClaude = (t) => t.messages.findLastIndex((m) => m.from === "claude");
   const canModify = (t, i) => t.messages[i].from === "me" && i > lastClaude(t);
   const unseen = (t) => t.messages.filter((m) => m.from === "claude" && !m.seen).length;
+  // 状態はサーバーが決める(threads.mjs の statusOf)。open = まだ送っていない返事待ち
+  const statusOf = (t) => t.status ?? (t.resolved ? "resolved" : t.messages.at(-1)?.from === "claude" ? "replied" : "open");
+  const STATUS_WORD = { open: "Open", running: "Running", replied: "Replied", resolved: "Resolved" };
 
   // ---------- 要素の名前と手がかり ----------
   function visibleText(el) {
@@ -105,6 +108,8 @@
     picked: [], // 指した要素
     undo: null, // { threadId, mid }
     knownClaude: null, // トーストを出し終えた Claude の発言
+    dispatch: false, // サーバーに送る先(--dispatch)があるか
+    sending: false, // 「送信」の要求を送っている途中
   };
   let drafts = store.get("drafts", []);
 
@@ -353,13 +358,13 @@
     refreshing = (async () => {
       try {
         if (drafts.length || store.get("drafts", []).length) await sendDrafts();
-        const { threads } = await api("GET", "/api/threads");
-        notifyNew(threads);
-        Object.assign(state, { threads, loaded: true, offline: false });
+        const res = await api("GET", "/api/threads");
+        notifyNew(res.threads);
+        Object.assign(state, { threads: res.threads, dispatch: res.dispatch === true, loaded: true, offline: false });
       } catch {
         Object.assign(state, { loaded: true, offline: true });
       }
-      const key = JSON.stringify([state.threads, state.offline, drafts.length]);
+      const key = JSON.stringify([state.threads, state.offline, state.dispatch, drafts.length]);
       const changed = key !== lastKey;
       lastKey = key;
       render(force || changed);
@@ -470,6 +475,7 @@
     if (a === "retry") return refresh();
     if (a === "back") { state.view = null; state.editing = null; return render(); }
     if (a === "row" && t) return openThread(t.id);
+    if (a === "dispatch") return dispatch(state.threads);  // どの画面から押しても、まだ送っていない Open をすべて送る(知らせの番号が漏れないように)
     if (a === "goto" && t && sameOriginPath(t.page)) return location.assign(new URL(t.page, location.origin).href);
     if (!t) return;
     if (a === "resolve") return act(() => api("POST", `/api/threads/${t.id}/resolve`, { resolved: true }));
@@ -496,6 +502,20 @@
     }
   });
 
+  /** 「送信」: Open のスレッドを Claude に送る(サーバーが送る先のコマンドを起こす) */
+  async function dispatch(threads) {
+    const ids = threads.filter((x) => statusOf(x) === "open").map((x) => x.id);
+    if (!ids.length || state.sending) return;
+    state.sending = true;
+    render();
+    try {
+      await act(() => api("POST", "/api/threads/dispatch", { ids }));
+    } finally {
+      state.sending = false;
+      render();
+    }
+  }
+
   // ---------- 描画 ----------
   /** 同じサイトの中に解決されるパスだけを移動先として認める(`//host` や `/\\host` を弾く) */
   const sameOriginPath = (p) => {
@@ -514,7 +534,7 @@
       <span class="r-main">
         <span class="r-label mono">${esc(t.target.map((g) => g.label).join("、"))}</span>
         <span class="r-text">${esc(t.messages[0]?.text)}</span>
-        <span class="r-meta"><span class="time">${esc(fmtTime(last.at))}</span>${hasClaude ? `<span class="c-icon" title="Claude の返事あり">C</span>` : ""}${missing ? `<span class="path mono">${esc(t.page)}</span>` : ""}</span>
+        <span class="r-meta"><span class="time">${esc(fmtTime(last.at))}</span>${hasClaude ? `<span class="c-icon" title="Claude の返事あり">C</span>` : ""}${statusOf(t) === "running" ? `<span class="running">${SPIN}実行中</span>` : ""}${missing ? `<span class="path mono">${esc(t.page)}</span>` : ""}</span>
       </span>
       ${unseen(t) ? `<span class="unread" aria-label="まだ開いていない返事"></span>` : ""}
     </button>`;
@@ -562,8 +582,34 @@
       </div>
       ${t.page !== herePage() ? `<div class="t-page"><span><span class="mono">${esc(t.page)}</span> で書いたコメント</span>${sameOriginPath(t.page) ? `<button type="button" class="btn small ghost" data-act="goto">このページへ移る</button>` : ""}</div>` : ""}
       <ol class="msgs">${msgs}</ol>
-      <div class="composer-row"><textarea class="reply-box" aria-label="続けて書く" rows="2" placeholder="続けて書く"></textarea><button type="button" class="btn primary" data-act="send">送信</button></div>
+      <div class="composer-row"><textarea class="reply-box" aria-label="続けて書く" rows="2" placeholder="続けて書く"></textarea><button type="button" class="btn ghost" data-act="send">書き込む</button></div>
     </section>`;
+  }
+  const SPIN = `<span class="spin" aria-hidden="true"></span>`;
+  /** 状態の言葉(英語 1 語)。Running は回るしるしと「実行中」を添える */
+  function statusHtml(status, count) {
+    const n = count === undefined ? "" : ` <span class="st-count">${count}</span>`;
+    if (status === "running") return `<span class="st st-running">${SPIN}<span class="st-word">Running${n}</span><span class="st-sub">実行中</span></span>`;
+    return `<span class="st st-${status}"><span class="st-dot" aria-hidden="true"></span><span class="st-word">${STATUS_WORD[status]}${n}</span></span>`;
+  }
+  /** パネルの一番下の帯。左に状態、右に「送信」 */
+  function footHtml(t) {
+    if (!state.loaded || state.offline) return "";
+    const targets = t ? [t] : state.threads;
+    const open = targets.filter((x) => statusOf(x) === "open");
+    let left;
+    if (t) {
+      left = statusHtml(statusOf(t));
+      if (statusOf(t) === "open" && t.dispatchError) left += `<span class="st-note">前回は送れませんでした</span>`;
+    } else {
+      const running = state.threads.filter((x) => statusOf(x) === "running").length;
+      left = statusHtml("open", open.length) + (running ? statusHtml("running", running) : "");
+    }
+    const off = !open.length || state.sending;
+    const button = state.dispatch
+      ? `<button type="button" class="btn primary" data-act="dispatch" aria-disabled="${off}">${state.sending ? "送信中" : "送信"}</button>`
+      : "";
+    return `<div class="p-foot"><div class="st-group" role="status">${left}</div>${button}</div>`;
   }
   function currentCount() {
     return state.threads.find((x) => x.id === state.view)?.messages.length ?? -1;
@@ -572,7 +618,7 @@
     const t = state.view && state.threads.find((x) => x.id === state.view);
     const head = `<header class="p-head"><span class="p-title">コメント</span><span class="p-path mono">${esc(location.pathname)}</span><span class="spacer"></span>
       <button type="button" class="icon-btn" data-act="collapse" aria-label="一覧をたたむ">${ICON_MENU}</button></header>`;
-    el.panel.innerHTML = t ? head + threadHtml(t) : head + `<div class="list">${listHtml()}</div>`;
+    el.panel.innerHTML = (t ? head + threadHtml(t) : head + `<div class="list">${listHtml()}</div>`) + footHtml(t);
     const msgs = el.panel.querySelector(".msgs");
     if (msgs) msgs.scrollTop = msgs.scrollHeight;
   }
@@ -616,7 +662,7 @@
     if (!on) { el.composer.hidden = true; el.hover.hidden = true; }
     if (on && !state.lowered && (full || !el.panel.firstChild)) {
       const active = root.activeElement;
-      const focusSel = active?.classList?.contains("reply-box") ? ".reply-box" : active?.classList?.contains("edit-box") ? ".edit-box" : null;
+      const focusSel = active?.classList?.contains("reply-box") ? ".reply-box" : active?.classList?.contains("edit-box") ? ".edit-box" : active?.dataset?.act === "dispatch" ? '[data-act="dispatch"]' : null;
       const keep = { reply: el.panel.querySelector(".reply-box")?.value, edit: el.panel.querySelector(".edit-box")?.value, list: el.panel.querySelector(".list")?.scrollTop, msgs: el.panel.querySelector(".msgs")?.scrollTop, view: state.view, count: currentCount() };
       renderPanel();
       const reply = el.panel.querySelector(".reply-box");
@@ -644,7 +690,7 @@
   // ---------- 見た目 ----------
   function CSS_TEXT() {
     return `/* Hallmark · checked: 2026-11-19 · genre: modern-minimal (inferred) · scope: component
- * floor: 0 FAIL · built: Claude Design handoff (docs/design.md) · redesign: polish
+ * floor: 0 FAIL · built: Claude Design handoff (design/ui-comments-handoff) · redesign: polish
  * waive 24b: 余白はハンドオフの寸法(行 12×14・帯 6×16 など)に合わせる */
 :host { all: initial !important; }
 :host, :root {
@@ -707,7 +753,7 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--tool); o
 .s-sub { margin: 0; color: var(--text-3); font-size: 12px; }
 .skeleton { padding: 12px 14px; display: grid; gap: 12px; }
 .skeleton i { display: block; height: 44px; border-radius: 6px; background: var(--surface-2); }
-.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 0 14px; border-radius: 7px; font-weight: 500; font-size: 13px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; flex: none; min-height: 32px; padding: 0 14px; border-radius: 7px; font-weight: 500; font-size: 13px; }
 .btn.small { min-height: 28px; padding: 0 10px; font-size: 12px; }
 .btn.primary { background: var(--tool); color: var(--on-ink); }
 .btn.ghost { border: 1px solid var(--line); color: var(--text-2); background: var(--surface); }
@@ -732,6 +778,21 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--tool); o
 .link { font-size: 11px; color: var(--text-3); padding: 2px; }
 .link.strong { color: var(--tool-text); font-weight: 500; }
 .edit-box, .reply-box, .composer textarea { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; resize: vertical; background: var(--surface); color: var(--text); min-height: 44px; }
+.p-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 8px 12px 8px 16px; padding-bottom: max(8px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line-2); background: var(--surface); }
+.st-group { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; min-width: 0; }
+.st { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: 13px; color: var(--text-2); }
+.st-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--tool); flex: none; }
+.st-replied .st-dot { background: var(--ink); }
+.st-resolved .st-dot { background: var(--ok); }
+.st-resolved { color: var(--ok-text); }
+.st-running { color: var(--tool-text); }
+.st-count { font-weight: 700; }
+.st-sub { font-weight: 400; font-size: 12px; color: var(--text-3); }
+.st-note { font-size: 12px; color: var(--danger); }
+.running { display: inline-flex; align-items: center; gap: 4px; color: var(--tool-text); font-weight: 500; }
+.spin { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--tool-halo); border-top-color: var(--tool); animation: uic-spin 0.9s linear infinite; }
+@keyframes uic-spin { to { transform: rotate(360deg); } }
+.btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 .composer-row { display: flex; gap: 8px; align-items: flex-end; padding: 10px 12px; border-top: 1px solid var(--line-2); }
 .composer.sheet { border-radius: 14px; box-shadow: 0 -4px 32px var(--shade); padding: 16px; }
 .composer.sheet textarea { font-size: 16px; min-height: 88px; }
@@ -760,7 +821,7 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--tool); o
 .snack { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 2147483008; display: flex; gap: 12px; align-items: center; background: var(--ink); color: var(--on-ink); padding: 8px 10px 8px 16px; border-radius: 8px; }
 .snack .btn { color: var(--on-ink); background: var(--on-ink-soft); }
 @media (pointer: coarse) { .pin { width: 30px; height: 30px; } .btn, .icon-btn { min-height: 44px; min-width: 44px; } }
-@media (prefers-reduced-motion: reduce) { .glow { box-shadow: none; } }
+@media (prefers-reduced-motion: reduce) { .glow { box-shadow: none; } .spin { animation: none; } }
 `;
   }
 })();

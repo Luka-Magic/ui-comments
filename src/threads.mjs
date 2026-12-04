@@ -91,3 +91,37 @@ export const markSeen = (thread) => ({ ...thread, messages: thread.messages.map(
 
 /** 返事待ち = 解決しておらず、最後の発言が自分 */
 export const isWaiting = (thread) => !thread.resolved && thread.messages.at(-1)?.from === "me";
+
+// ---------- 送信(Claude にその場で対処を頼む) ----------
+/** 送った時刻を記録する。前に失敗した印は消す */
+export function markDispatched(thread, at = new Date().toISOString()) {
+  const { dispatchError: _drop, ...rest } = thread;
+  return { ...rest, dispatchedAt: at };
+}
+
+/** 送る先のコマンドが失敗した。同じ送信の分だけ取り消して、失敗の印を付ける(送り直した後なら何もしない) */
+export function markDispatchFailed(thread, at) {
+  if (thread.dispatchedAt !== at) return thread;
+  const { dispatchedAt: _drop, ...rest } = thread;
+  return { ...rest, dispatchError: at };
+}
+
+/** 送った印を外す(サーバーを起動し直したとき。送る先の子プロセスはもう居ないので Open に戻す) */
+export function clearDispatched(thread) {
+  const { dispatchedAt: _drop, ...rest } = thread;
+  return rest;
+}
+
+/**
+ * スレッドの状態
+ * - resolved: 解決済み
+ * - replied: 最後の発言が Claude
+ * - running: 送った後、ユーザーは書き足しておらず、Claude の返事もまだ
+ * - open: 最後の発言がユーザーで、まだ送っていない
+ */
+export function statusOf(thread) {
+  if (thread.resolved) return "resolved";
+  const last = thread.messages.at(-1);
+  if (last?.from === "claude") return "replied";
+  return thread.dispatchedAt && last && Date.parse(thread.dispatchedAt) >= Date.parse(last.at) ? "running" : "open";
+}

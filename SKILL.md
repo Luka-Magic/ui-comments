@@ -25,11 +25,13 @@ Claude はそれを `list` で読み、直し、`reply` で返事をする。
    各スレッドには、指した要素の手がかり(ページの URL・CSS セレクタ・見えている文字の冒頭・
    React なら部品名)が付く。これでコードの場所を探す
 2. 直すか、質問する。わからないことは推測で直さず、`reply` で聞く
-3. 返事を書く。直したらコミットしてから `--fixed --commit <sha>` を付ける
+3. 返事を書く。`list` が各スレッドの最後の発言に出す `[発言 m-…]` を `--to` で指す
+   (ほかのスレッドの発言を指すと、書かずに「どのスレッドの発言か」を返す。返事の場所違いを防ぐため)。
+   直したらコミットしてから `--fixed --commit <sha>` を付ける
 
    ```bash
-   node $UIC/src/cli.mjs reply 3 "ボタンを右へ移しました" --fixed --commit a3f9c21 --dir .ui-comments
-   node $UIC/src/cli.mjs reply 4 "一覧と詳細のどちらに出しますか?" --dir .ui-comments
+   node $UIC/src/cli.mjs reply 3 --to m-abc123 "ボタンを右へ移しました" --fixed --commit a3f9c21 --dir .ui-comments
+   node $UIC/src/cli.mjs reply 4 --to m-def456 "一覧と詳細のどちらに出しますか?" --dir .ui-comments
    ```
 
 ### 守ること
@@ -61,6 +63,16 @@ Claude はそれを `list` で読み、直し、`reply` で返事をする。
 3. `.gitignore` に `.ui-comments/` を足す
 4. スマホや iPad から使うなら、アプリと専用サーバーの両方を Tailscale serve などで中継し、
    2 の `src` をその名前と番号に合わせる(ページの host を見て切り替えるとよい)
+
+## パネルの「送信」で Claude に知らせる(任意)
+
+専用サーバーを `--dispatch "<コマンド>"` 付きで起動すると、パネルの下に「送信」が出る。押すと、まだ送っていない
+コメントの番号を環境変数 `UI_COMMENTS_NUMBERS`(と保存先 `UI_COMMENTS_DIR`)で渡してコマンドを起こす。
+名前を付けた Claude Code のセッションへ知らせる見本が `scripts/dispatch-claude.sh <セッション名>` にある。
+
+```bash
+node $UIC/src/server.mjs --dir .ui-comments --port 4319 --dispatch "$UIC/scripts/dispatch-claude.sh my-session"
+```
 
 ## 道具そのものを直すとき
 

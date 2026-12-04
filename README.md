@@ -36,7 +36,7 @@ node src/server.mjs --dir .ui-comments --port 4319 --hosts my-pc.example.ts.net
 
 ```bash
 node src/cli.mjs list --dir .ui-comments
-node src/cli.mjs reply 3 "右へ移しました" --fixed --commit a3f9c21 --dir .ui-comments
+node src/cli.mjs reply 3 --to <list に出る発言 ID> "右へ移しました" --fixed --commit a3f9c21 --dir .ui-comments
 ```
 
 保存先(`.ui-comments/`)は git に入れない。
