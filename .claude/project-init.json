@@ -1,0 +1,23 @@
+{
+  "repo": "Luka-Magic/ui-comments",
+  "flow": "main",
+  "areas": [
+    "overlay",
+    "server",
+    "cli",
+    "dispatch",
+    "docs"
+  ],
+  "topics": [],
+  "attribution": false,
+  "test_jobs": {
+    "test": "./scripts/test.sh"
+  },
+  "parallel": {
+    "session": "ui-comments",
+    "hub": "ui-comments 中心",
+    "wrapper": "~/bin/ui-comments-parallel.sh",
+    "ui_label": "overlay",
+    "max_children": 2
+  }
+}

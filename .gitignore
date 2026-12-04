@@ -2,3 +2,5 @@ node_modules/
 test-results/
 playwright-report/
 .ui-comments/
+__pycache__/
+.claude/worktrees/
