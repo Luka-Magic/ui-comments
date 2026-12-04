@@ -25,7 +25,7 @@ test("H2 ユーザーは書いたスレッドを一覧で読める", async () =>
   const s = await withServer();
   try {
     await newThread(s.call, "一つ目");
-    await newThread(s.call, "二つ目", [{ label: "div「一覧」", selector: "#list", text: "一覧" }]);
+    await newThread(s.call, "二つ目", [{ label: "div「部屋」", selector: "#room", text: "部屋" }]);
     const r = await s.call("GET", "/api/threads");
     assert.equal(r.status, 200);
     assert.deepEqual(r.json.threads.map((t) => t.number), [1, 2]);

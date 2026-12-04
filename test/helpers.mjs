@@ -23,7 +23,7 @@ function request(port, method, url, body, headers) {
 export async function withServer(opts = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "uic-"));
   const dir = path.join(root, ".ui-comments");
-  const server = await startServer({ dir, port: 0, hosts: opts.hosts ?? [] });
+  const server = await startServer({ dir, port: 0, hosts: opts.hosts ?? [], dispatch: opts.dispatch, dispatchTimeoutMs: opts.dispatchTimeoutMs, dispatchKillGraceMs: opts.dispatchKillGraceMs });
   const base = `http://127.0.0.1:${server.port}`;
   const call = async (method, url, body, headers = {}) => {
     const res = await request(server.port, method, url, body, headers);
