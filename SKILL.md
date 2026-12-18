@@ -77,4 +77,4 @@ node $UIC/src/server.mjs --dir .ui-comments --port 4319 --dispatch "$UIC/scripts
 ## 道具そのものを直すとき
 
 このフォルダは git リポジトリ。テストは `npm test`(サーバーとコマンド)と
-`npm run e2e`(Playwright・Chrome)。承認済みテストケースは `docs/test-cases/ui-comments.md`。
+`npm run e2e`(Playwright・Chrome)。凍結したテストケースは `docs/test-cases/ui-comments.md`。

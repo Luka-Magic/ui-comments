@@ -1,7 +1,7 @@
 # ui-comments
 
 動いている Web アプリの最上層に重ね、画面の要素を指してコメントを書き、開発中の Claude Code が読んで直し・返事をする道具。
-フレームワークに依存しない(素の DOM・Shadow DOM)。要件は `docs/specs/ui-comments.md`、承認済みテストケースは `docs/test-cases/ui-comments.md`、画面とふるまいは `docs/design.md`。
+フレームワークに依存しない(素の DOM・Shadow DOM)。要件は `docs/specs/ui-comments.md`、凍結したテストケースは `docs/test-cases/ui-comments.md`、画面とふるまいは `docs/design.md`。
 
 ## Claude Code のスキルとして使う
 
