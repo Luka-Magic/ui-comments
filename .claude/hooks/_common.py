@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """guard.py（PreToolUse）・post-guard.py（PostToolUse）・session-start.py が共有する判定。
 
-ここには「役割の見分け」「守るパスの見分け」「承認済みテストケースの凍結/解除」
+ここには「役割の見分け」「守るパスの見分け」「テストケースの書き手（hub だけ）の判定」
 「Bash コマンドの構造解析」だけを置く。個々の禁止事項は guard.py 側にある。
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ from pathlib import Path
 PROTECTED_RE = re.compile(
     r"(^|/)(\.claude/(settings[^/]*\.json$|hooks/|agents/|rules/|commands/)|githooks/)"
 )
-# 承認済みテストケース。解除の鍵は grill-visual の回答ファイル
+# テストケース。hub が書いて凍結し（dev-flow の parallel/freeze-cases.sh）、子は書けない
 FROZEN_RE = re.compile(r"(^|/)docs/test-cases/([^/]+)\.md$")
 
 # git status を絞るための pathspec（post-guard.py が使う）
@@ -186,55 +186,19 @@ def last_commit_time(top: Path, rel: str) -> tuple[bool, int | None]:
         return False, None
 
 
-def newest_answer_time(stem: str) -> float | None:
-    """~/.agent/diagrams/answers/tr-<stem>-round-*.json のうち一番新しいものの mtime。"""
-    try:
-        files = sorted(answers_dir().glob(f"tr-{stem}-round-*.json"))
-    except OSError:
-        return None
-    times = []
-    for f in files:
-        try:
-            times.append(f.stat().st_mtime)
-        except OSError:
-            continue
-    return max(times) if times else None
+def frozen_verdict(top: Path, path: Path, stem: str, role: str) -> tuple[bool, str]:
+    """テストケース（docs/test-cases/<stem>.md）を書いてよいか。(通す?, 理由) を返す。
 
-
-def frozen_verdict(top: Path, path: Path, stem: str) -> tuple[bool, str]:
-    """承認済みテストケースを書き換えてよいか。(通す?, 理由) を返す。
-
-    判定に必要な情報が取れなかったときは通さない（fail-closed）。
+    書き手は hub（1 本で進めるときは本体のセッション）。子は新規も書き換えも通さない。
+    hub は凍結に dev-flow の parallel/freeze-cases.sh を使い、check-pr.sh がその記録と突き合わせる。
     """
-    tracked = is_tracked(top, path)
-    if tracked is None:
-        return False, (
-            f"{path.name} が git 管理下かどうか確かめられなかったので止めた。"
-            " リポジトリの状態を直してからやり直す。"
-        )
-    if not tracked:
-        return True, "まだ git 管理下にない（作成中）"
-    rel = rel_to_top(top, path) or path.name
-    known, committed = last_commit_time(top, rel)
-    if not known:
-        return False, f"{rel} の最終コミット時刻を確かめられなかったので止めた。"
-    if committed is None:
-        return True, "コミットがまだ無い（作成中）"
-    answered = newest_answer_time(stem)
-    if answered is None:
-        return False, (
-            f"承認済みテストケース {rel} は固定。"
-            f" 解除には test-review をやり直し、~/{ANSWERS_SUBPATH}/tr-{stem}-round-*.json"
-            " に新しい回答（人の承認）が要る。今は 1 件も無い。"
-        )
-    if answered <= committed:
-        return False, (
-            f"承認済みテストケース {rel} は固定。"
-            f" 一番新しい回答 tr-{stem}-round-*.json は前回のコミットより古いので、"
-            " この変更はまだ承認されていない。実装を止め、test-review スキルで"
-            " 変えたいケースだけ質問票にかけて再承認を取ってから書き換える。"
-        )
-    return True, "再承認あり（回答ファイルが最終コミットより新しい）"
+    if role != "child":
+        return True, "hub はテストケースの書き手"
+    return False, (
+        "テストケース（docs/test-cases/）は hub が書いて凍結する。子は書かない・書き換えない。"
+        " 仕様ができたら flow test-request <spec のパス> で頼む。変えたいときは実装を止めて"
+        " flow stuck で hub に頼む（hub が直して freeze-cases.sh で凍結し直す）。"
+    )
 
 
 # ---------------------------------------------------------------- Bash の構造解析

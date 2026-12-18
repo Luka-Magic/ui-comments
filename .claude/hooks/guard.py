@@ -3,13 +3,13 @@
 
 役割の見分け方（環境変数 PARALLEL_ROLE が最優先。無ければ作業ツリーかどうかで決める）:
   child … issue ごとの git worktree（.git がファイル）で動く実装担当
-  hub   … リポジトリ本体で動く中心セッション
+  hub   … リポジトリ本体で動く hub セッション
 
 止めるもの:
   全員  main への直接 push・force push / ホストでのテスト実行 / attribution 行 /
-        承認済みテストケース（docs/test-cases、git 管理下）の書き換え /
         この仕組み自体（.claude/settings*.json・hooks・agents・rules・commands・githooks）の書き換え
-  child 上に加えて issue・PR・ボードへの書き込み（gh・curl 経由も）/ 自分の作業ツリーの外の編集 /
+  child 上に加えて テストケース（docs/test-cases。hub が書く）の作成と書き換え /
+        issue・PR・ボードへの書き込み（gh・curl 経由も）/ 自分の作業ツリーの外の編集 /
         worktree・tmux の操作 / main への切り替え / 質問票の回答ファイルの捏造
 
 Bash は正規表現の単語一致ではなく、コマンドの構造（区切り・引用符・置換・ラッパー）を
@@ -77,10 +77,10 @@ def msg_host_test(top: Path) -> str:
     )
 MSG_PUSH_MAIN = "main への直接 push と force push は禁止。作業ブランチを push して PR にする（rebase 後の自分のブランチは --force-with-lease）。"
 MSG_GH_WRITE = (
-    "issue・PR・ボードへの書き込みは中心セッションが行う。"
-    "PR を出したいときは push して、タイトル・本文・変更ファイル・テスト結果を中心へ SendMessage する。"
+    "issue・PR・ボードへの書き込みは hub セッションが行う。"
+    "PR を出したいときは push して、タイトル・本文・変更ファイル・テスト結果を hub へ SendMessage する。"
 )
-MSG_CHILD_FORBIDDEN = "作業ツリー・tmux・main の操作は中心セッションの持ち物。自分のブランチだけで作業する。"
+MSG_CHILD_FORBIDDEN = "作業ツリー・tmux・main の操作は hub セッションの持ち物。自分のブランチだけで作業する。"
 MSG_ATTRIBUTION = (
     "コミットや PR に Co-Authored-By / Claude-Session / Generated with [Claude Code] は付けない"
     "（.claude/rules/git-workflow.md）。"
@@ -91,7 +91,7 @@ MSG_INFRA = (
 )
 MSG_ANSWERS = (
     "質問票の回答（~/.agent/diagrams/answers/）は人の承認そのもの。子は書けない。"
-    "質問票を出して URL を中心へ送り、人の回答を待つ。"
+    "質問票を出して URL を hub へ送り、人の回答を待つ。"
 )
 
 
@@ -383,7 +383,7 @@ def check_edit(path_str: str, role: str, top: Path) -> str | None:
 
     stem = C.frozen_stem(text)
     if stem:
-        ok, why = C.frozen_verdict(top, path, stem)
+        ok, why = C.frozen_verdict(top, path, stem, role)
         if not ok:
             return why
 
@@ -401,7 +401,7 @@ def check_edit(path_str: str, role: str, top: Path) -> str | None:
         if not any(C.under(path, r) for r in roots):
             return (
                 f"自分の作業ツリー（{top}）の外は編集しない。"
-                "ほかの作業ツリーや本体は中心セッションの持ち物。"
+                "ほかの作業ツリーや本体は hub セッションの持ち物。"
             )
     return None
 

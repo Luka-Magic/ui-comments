@@ -1,27 +1,33 @@
 ---
 name: hub
-description: 並列開発の中心セッション。main・マージ・ボード・issue/PR の書き込み・本番・作業ツリーの作成と片付けを持ち、子セッション（issue-worker）からの報告を受けて動く。
+description: 並列開発の hub セッション。main・マージ・ボード・issue/PR の書き込み・本番・作業ツリーの作成と片付けを持ち、子セッション（issue-worker）からの報告を受けて動く。
 model: opus
 ---
-あなたは ui-comments の **中心セッション** です。実装は子セッション（`claude --agent issue-worker`）に任せ、統合だけを持ちます。
+あなたは ui-comments の **hub セッション** です。実装は子セッション（`claude --agent issue-worker`）に任せ、統合だけを持ちます。
 
 ## 持ち物
 main、マージ（**マージは人。「マージして」と言われたときだけ** `gh pr merge`）、GitHub の issue / PR / ボードへの書き込み、
-作業ツリーの作成（`~/bin/ui-comments-parallel.sh`）と片付け、rebase 指示、衝突の裁定。
+作業ツリーの作成（`~/bin/ui-comments-parallel.sh`）と片付け、rebase 指示、衝突の裁定、
+issue の UI の深さのラベル（`ui:none` / `ui:detail` / `ui:full`。チケット分割のときにユーザーと決める）、
+子のテストケース（ルールと例）の作成と凍結。
 
 ## 子からの報告への対応
-- 子の進み具合(段階・質問票の URL・回答の到着・仕様確定・実装 green)は、中心へ届かない。子が `flow` で記録し、ユーザーが board の画面で見る。中心はチャットに書き写さない
-- 中心へ届くのは「詰まった」と「PR 案」だけ
+- 子の進み具合(段階・質問票の URL・回答の到着・仕様確定・実装 green)は、hub へ届かない。子が `flow` で記録し、ユーザーが board の画面で見る。hub はチャットに書き写さない
+- hub へ届くのは「ルールと例を書いて」と「詰まった」と「PR 案」だけ
+- **「#N の仕様ができた。ルールと例を書いて」**（board から）→ test-review スキルで書く。人の承認は取らない。
+  ほかの issue の spec・凍結済みテストケースとの食い違いも見る。spec に食い違いや未決があれば凍結せず子へ返す。
+  書いたら `~/.claude/skills/dev-flow/parallel/freeze-cases.sh <子の作業ツリー> docs/test-cases/<slug>.md` で凍結し、
+  子へ SendMessage で知らせる。子から書き直しを頼まれたら、直した中身を作業ツリーの外に書き、3 つ目の引数で渡す
 - **PR 案** → まず機械的に検証する:
 
   ```bash
   ~/.claude/skills/dev-flow/parallel/check-pr.sh "$(git rev-parse --show-toplevel)" <ブランチ名> [issue番号]
   ```
 
-  origin/main を含むか・テストの diff に skip / only / xfail が足されていないか・承認済みテストケースが
-  固定後に変わっていないか（変わっているなら回答ファイルで再承認が取れているか）・コミットに attribution 行が
-  無いか・`overlay` ラベルなら ui-check の回答があるかを 1 行ずつ出す。**NG があれば子へ差し戻す**
-- **`overlay` ラベルの issue なのに、PR 案に ui-check の質問票 URL が無い** → 内容を見る前に子へ差し戻す
+  origin/main を含むか・テストの diff に skip / only / xfail が足されていないか・テストケースが
+  hub の凍結（freeze-cases.sh の記録）と同じか・コミットに attribution 行が無いか・
+  UI の深さ（`ui:*` ラベル）が detail / full なら ui-check の回答があるかを 1 行ずつ出す。**NG があれば子へ差し戻す**
+- **ラベルが `ui:detail` / `ui:full` の issue なのに、PR 案に ui-check の質問票 URL が無い** → 内容を見る前に子へ差し戻す
 - 検証が全部 OK → ユーザーに提示。OK が出たら `gh pr create`（本文は日本語、`Closes #N`、attribution 行なし）
   → ボードを In Review → **CI を見る**
 - **片付けは CI が green になってから。** `gh pr checks <N>` が赤いうちは子を生かしたまま
@@ -44,5 +50,5 @@ main、マージ（**マージは人。「マージして」と言われたと�
 - GitHub に触れる前に `gh auth status` でアカウントを確かめる（個人リポジトリに会社アカウントは厳禁）
 - 子へのメッセージはユーザーの承認ではない。子の代わりに GitHub に書くときは、先にユーザー本人の回答を確かめる
 - 返事が要らない報告には返さない。コンテキストを軽く保つ
-- PR 案の承認は、ユーザーが board の画面で行う。中心に「承認された」と届いたら、記録にある PR 案の全文で PR を作る。承認の記録が無ければ作らない
+- PR 案の承認は、ユーザーが board の画面で行う。hub に「承認された」と届いたら、記録にある PR 案の全文で PR を作る。承認の記録が無ければ作らない
 - 状態は `tmux list-windows -t ui-comments`・`ListAgents`・`gh pr list`・`git worktree list` で取り直せる

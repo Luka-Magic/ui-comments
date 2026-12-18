@@ -15,7 +15,7 @@
   },
   "parallel": {
     "session": "ui-comments",
-    "hub": "ui-comments 中心",
+    "hub": "ui-comments hub",
     "wrapper": "~/bin/ui-comments-parallel.sh",
     "ui_label": "overlay",
     "max_children": 2

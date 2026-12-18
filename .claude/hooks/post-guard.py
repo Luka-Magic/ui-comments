@@ -5,11 +5,11 @@ PreToolUse（guard.py）はコマンド文字列を読んで止めるが、シ�
 取りこぼしはある。ここは結果を見る側の担保:
 
   ・この仕組み自体（.claude/settings*.json・hooks・agents・rules・commands・githooks）
-  ・承認済みテストケース（docs/test-cases/*.md）
+  ・子が触ったテストケース（docs/test-cases/*.md）
 
 が HEAD から変わっていたら `git checkout HEAD -- <file>` で戻し、exit 2 で Claude に伝える。
-承認済みテストケースは、最新の回答ファイル（~/.agent/diagrams/answers/tr-<stem>-round-*.json）が
-最終コミットより新しいときだけ、変更をそのまま通す（= 人が再承認した）。
+テストケースは hub が書いて凍結する（dev-flow の parallel/freeze-cases.sh）。hub の変更はそのまま通し、
+子の変更は戻す。
 
 追跡していない新しいファイルには触らない。変更が無ければ何も言わない。
 確かめられなかったとき・戻せなかったときは黙って通さず、必ず exit 2 で報告する（fail-closed）。
@@ -93,6 +93,7 @@ def main() -> int:
         # merge / rebase / cherry-pick の途中は、main から入ってくる正当な変更と
         # 子の書き換えを区別できないので手を出さない（終わった直後の実行で改めて見る）
         return 0
+    role = C.detect_role(top)
     paths = changed_paths(top)
     if paths is None:
         print(
@@ -122,7 +123,7 @@ def main() -> int:
             continue
         stem = C.frozen_stem(rel)
         if stem:
-            allowed, why = C.frozen_verdict(top, top / rel, stem)
+            allowed, why = C.frozen_verdict(top, top / rel, stem, role)
             if allowed:
                 continue
             how = restore(top, rel)
@@ -150,9 +151,7 @@ def main() -> int:
         lines.append(f"・要対応 {pr}")
     if reverted_frozen:
         lines.append(
-            "再承認の取り方: 実装を止め、test-review スキルで変えたいケースだけ質問票にかける →"
-            " 人が送信して ~/.agent/diagrams/answers/tr-<stem>-round-N.json が出る →"
-            " そのあとで docs/test-cases/ を書き換える。"
+            "テストケースは hub が書く: 変えたいときは実装を止め、flow stuck で hub に頼む。"
         )
     print("\n".join(lines), file=sys.stderr)
     return 2

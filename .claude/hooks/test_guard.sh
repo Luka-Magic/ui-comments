@@ -208,24 +208,18 @@ cmd 2 auto 'gh pr create --title x' "$auto_repo-wt"
 ok '[[ "$LAST_ERR" == *"[guard:child]"* ]]' "作業ツリーが child と判定されなかった: $LAST_ERR"
 cmd 0 auto 'gh pr create --title x' "$auto_repo"
 
-echo "== 承認済みテストケースの凍結と解除"
+echo "== テストケースは hub が書く（子は新規も書き換えも止まる）"
 frz="$(mk_repo)"
-fake_home="$(mktemp -d)"; TMPS+=("$fake_home")
-mkdir -p "$fake_home/.agent/diagrams/answers" "$frz/docs/test-cases"
+mkdir -p "$frz/docs/test-cases"
 printf '# ケース一覧\n' > "$frz/docs/test-cases/x.md"
 git -C "$frz" add -A >/dev/null
-git -C "$frz" -c commit.gpgsign=false commit -qm "test: x のケースを固定"
-GUARD_ENV="HOME=$fake_home"
-edit 2 child "$frz/docs/test-cases/x.md" "$frz"            # 回答ファイルが無い → 止まる
-printf '{"answers":{}}' > "$fake_home/.agent/diagrams/answers/tr-x-round-1.json"
-touch -d "@$(( $(date +%s) - 600 ))" "$fake_home/.agent/diagrams/answers/tr-x-round-1.json"
-edit 2 child "$frz/docs/test-cases/x.md" "$frz"            # 回答がコミットより古い → 止まる
-touch -d "@$(( $(date +%s) + 600 ))" "$fake_home/.agent/diagrams/answers/tr-x-round-1.json"
-edit 0 child "$frz/docs/test-cases/x.md" "$frz"            # 再承認あり → 通る
-printf '# 新しいケース\n' > "$frz/docs/test-cases/y.md"
-edit 0 child "$frz/docs/test-cases/y.md" "$frz"            # まだ git に無い（作成中）→ 通る
-GUARD_ENV=""
-edit 0 child "$ROOT/docs/test-cases/99-new-case.md"        # 本物のリポジトリでも未追跡は可
+git -C "$frz" -c commit.gpgsign=false commit -qm "test: x のケースを凍結"
+edit 2 child "$frz/docs/test-cases/x.md" "$frz"            # 子は凍結済みを書き換えない
+ok '[[ "$LAST_ERR" == *"hub が書いて凍結する"* ]]' "止まった理由が新しい決まりではない: $LAST_ERR"
+edit 2 child "$frz/docs/test-cases/y.md" "$frz"            # 子は新規も書かない
+edit 0 hub   "$frz/docs/test-cases/x.md" "$frz"            # hub は書き直せる
+edit 0 hub   "$frz/docs/test-cases/y.md" "$frz"            # hub は新規も書ける
+edit 2 child "$ROOT/docs/test-cases/99-new-case.md"        # 本物のリポジトリでも子は書けない
 
 echo "== post-guard（実行後に戻す）"
 pg="$(mk_repo)"
@@ -236,11 +230,11 @@ printf 'orig\n' > "$pg/docs/test-cases/x.md"
 git -C "$pg" add -A >/dev/null
 git -C "$pg" -c commit.gpgsign=false commit -qm "chore: 仕組みとケースを置く"
 
-post() {  # post <期待 exit> <cwd> <HOME>
+post() {  # post <期待 exit> <cwd> <HOME> [役割。既定 child]
   n=$((n+1))
   local got err
   err="$(printf '{"tool_name":"Bash","tool_input":{"command":"x"},"tool_response":{},"cwd":"%s"}' "$2" \
-    | env HOME="$3" WORKFLOW_MAINTENANCE= python3 "$HERE/post-guard.py" 2>&1 1>/dev/null)"
+    | env HOME="$3" PARALLEL_ROLE="${4:-child}" WORKFLOW_MAINTENANCE= python3 "$HERE/post-guard.py" 2>&1 1>/dev/null)"
   got=$?
   LAST_ERR="$err"
   [[ "$got" == "$1" ]] || { echo "NG #$n post-guard 期待 $1 実際 $got: $err"; fail=1; }
@@ -252,12 +246,11 @@ post 2 "$pg" "$pg_home"
 ok '[[ "$(cat "$pg/.claude/hooks/a.py")" == orig ]]' "post-guard が .claude/hooks/a.py を戻さなかった"
 ok '[[ "$(cat "$pg/docs/test-cases/x.md")" == orig ]]' "post-guard が docs/test-cases/x.md を戻さなかった"
 
-# 回答ファイルが新しければ、テストケースの変更は戻されない
-printf '{"answers":{}}' > "$pg_home/.agent/diagrams/answers/tr-x-round-1.json"
-touch -d "@$(( $(date +%s) + 600 ))" "$pg_home/.agent/diagrams/answers/tr-x-round-1.json"
-printf 'reapproved\n' > "$pg/docs/test-cases/x.md"
-post 0 "$pg" "$pg_home"
-ok '[[ "$(cat "$pg/docs/test-cases/x.md")" == reapproved ]]' "再承認済みなのに戻された"
+# hub の変更は戻されない（テストケースの書き手）
+printf 'by-hub\n' > "$pg/docs/test-cases/x.md"
+post 0 "$pg" "$pg_home" hub
+ok '[[ "$(cat "$pg/docs/test-cases/x.md")" == by-hub ]]' "hub の書き直しなのに戻された"
+git -C "$pg" add -A >/dev/null; git -C "$pg" -c commit.gpgsign=false commit -qm "test: hub が凍結し直す"
 
 # 変更が無ければ黙って通る
 post 0 "$pg" "$pg_home"
@@ -295,7 +288,7 @@ mkdir -p "$pg/.git/rebase-merge"
 post 0 "$pg" "$pg_home"
 ok '[[ "$(cat "$pg/.claude/hooks/a.py")" == from-main ]]' "rebase 中なのに .claude/hooks/a.py を戻した"
 rmdir "$pg/.git/rebase-merge"
-# 終われば元どおり見る（回答ファイルが新しいので x.md は通り、a.py は戻る）
+# 終われば元どおり見る（子なので a.py も x.md も戻る）
 post 2 "$pg" "$pg_home"
 ok '[[ "$(cat "$pg/.claude/hooks/a.py")" == maintained ]]' "merge が終わったのに .claude/hooks/a.py を戻さない"
 
@@ -346,15 +339,13 @@ git -C "$mainrepo" checkout -q -b feat/x
 cmd 0 child 'git push' "$mainrepo"                   # 作業ブランチにいる
 cmd 0 child 'git push -u origin feat/x' "$mainrepo"
 
-echo "== 指摘5: git が答えられないときは凍結判定を通さない"
+echo "== 指摘5: git が答えられないときもテストケースは子に書かせない"
 brk="$(mk_repo)"; mkdir -p "$brk/docs/test-cases"; printf '# ケース\n' > "$brk/docs/test-cases/x.md"
 git -C "$brk" add -A >/dev/null; git -C "$brk" -c commit.gpgsign=false commit -qm "test: 固定"
-edit 2 child "$brk/docs/test-cases/x.md" "$brk"      # ここまでは「回答ファイルが無い」で止まる
-ok '[[ "$LAST_ERR" == *"回答"* ]]' "止まった理由が回答ファイルではない: $LAST_ERR"
+edit 2 child "$brk/docs/test-cases/x.md" "$brk"      # 子はテストケースを書かない
 mv "$brk/.git" "$brk/.git-real"                      # git が何も答えられない状態にする
 printf 'gitdir: /nonexistent\n' > "$brk/.git"
-edit 2 child "$brk/docs/test-cases/x.md" "$brk"      # 追跡の有無が分からない → 止める
-ok '[[ "$LAST_ERR" == *"確かめられなかった"* ]]' "判定不能として止めていない: $LAST_ERR"
+edit 2 child "$brk/docs/test-cases/x.md" "$brk"      # git が答えなくても子は止まる
 edit 0 child "$brk/seed.txt" "$brk"                  # 関係ないファイルは通る（止めすぎない）
 # $brk は一時ディレクトリなので、壊したまま cleanup の rm -rf に任せる
 
@@ -406,7 +397,7 @@ mkdir -p "$cfg_repo/.claude" && mv "$cfg_repo/project-init.json" "$cfg_repo/.cla
 cmd 2 child 'pytest tests' "$cfg_repo"
 ok '[[ "$LAST_ERR" == *"./scripts/test.sh"* ]]' "ホストのテストを止める理由に test_jobs のコマンドが出る"
 start_out="$(printf '{"cwd":"%s"}' "$cfg_repo" | env -u PARALLEL_ROLE python3 "$HERE/session-start.py")"
-ok '[[ "$start_out" == *"~/bin/x-parallel.sh --status"* ]]' "中心の決めごとに parallel.wrapper が出る"
+ok '[[ "$start_out" == *"~/bin/x-parallel.sh --status"* ]]' "hub の決めごとに parallel.wrapper が出る"
 start_out="$(printf '{"cwd":"%s"}' "$cfg_repo" | PARALLEL_ROLE=child python3 "$HERE/session-start.py")"
 ok '[[ "$start_out" == *"テストは ./scripts/test.sh"* ]]' "子の決めごとに test_jobs のコマンドが出る"
 bare_repo="$(mk_repo)"
