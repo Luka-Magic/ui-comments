@@ -273,3 +273,75 @@ test("P20 ページ側のスタイルに影響されない", async ({ page }) =>
   await expect(title).not.toHaveCSS("color", "rgb(255, 0, 0)");
   await expect(title).not.toHaveCSS("font-size", "40px");
 });
+
+// スマホでは、キーボードが開くと resize が起き、3 秒ごとの読み込みも走る。そのたびに欄が入れ替わるとキーボードが閉じる
+test.describe("P23 スマホで書いている欄は、画面の大きさの変化や読み込みで入れ替わらない", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  async function mark(page, sel) {
+    // 欄の要素に印を付け、あとで同じ要素かを確かめる
+    await page.locator(sel).first().evaluate((n) => { n.dataset.p23 = "same"; });
+  }
+  async function same(page, sel) {
+    return page.locator(sel).first().evaluate((n) => n.dataset.p23 === "same");
+  }
+
+  test("返事の欄は、resize のあとも同じ要素でフォーカスが残る", async ({ page }) => {
+    env.seed(thread(1, [me("m1", "2026-11-18T22:10:00+09:00", "一つ目")]));
+    await openMode(page);
+    await panel(page).getByRole("button", { name: /button「保存」/ }).tap();
+    const reply = panel(page).locator(".reply-box");
+    await reply.tap();
+    await reply.pressSequentially("書きかけ");
+    await mark(page, ".reply-box");
+    await page.setViewportSize({ width: 390, height: 500 });
+    await page.waitForTimeout(300);
+    expect(await same(page, ".reply-box")).toBe(true);
+    await expect(reply).toBeFocused();
+  });
+
+  test("返事の欄は、読み込みで中身が変わっても書いている間は入れ替わらず、離れたら新しい発言が出る", async ({ page }) => {
+    env.seed(thread(1, [me("m1", "2026-11-18T22:10:00+09:00", "一つ目")]));
+    await openMode(page);
+    await panel(page).getByRole("button", { name: /button「保存」/ }).tap();
+    const reply = panel(page).locator(".reply-box");
+    await reply.tap();
+    await reply.pressSequentially("書きかけ");
+    await mark(page, ".reply-box");
+    env.seed(thread(1, [me("m1", "2026-11-18T22:10:00+09:00", "一つ目"), claude("m2", "2026-11-18T23:00:00+09:00", "届いた返事")]));
+    await page.waitForTimeout(3600);
+    expect(await same(page, ".reply-box")).toBe(true);
+    await expect(reply).toBeFocused();
+    await expect(reply).toHaveValue("書きかけ");
+    await reply.blur();
+    await expect(panel(page).getByText("届いた返事")).toBeVisible();
+    await expect(reply).toHaveValue("書きかけ");
+  });
+
+  test("編集の欄も、resize のあと同じ要素のまま", async ({ page }) => {
+    env.seed(thread(1, [me("m1", "2026-11-18T22:10:00+09:00", "一つ目"), claude("m2", "2026-11-18T23:00:00+09:00", "返事"), me("m3", "2026-11-18T23:10:00+09:00", "三つ目")]));
+    await openMode(page);
+    await panel(page).getByRole("button", { name: /button「保存」/ }).tap();
+    await panel(page).getByRole("button", { name: "編集" }).tap();
+    const edit = panel(page).locator(".edit-box");
+    await edit.tap();
+    await mark(page, ".edit-box");
+    await page.setViewportSize({ width: 390, height: 500 });
+    await page.waitForTimeout(300);
+    expect(await same(page, ".edit-box")).toBe(true);
+    await expect(edit).toBeFocused();
+  });
+
+  test("新しく書く欄も、resize と読み込みのあと同じ要素のまま", async ({ page }) => {
+    await openMode(page);
+    await panel(page).getByRole("button", { name: "一覧をたたむ" }).tap();
+    const c = await center(page, "#save");
+    await page.touchscreen.tap(c.x, c.y);
+    const body = composer(page).getByLabel("本文");
+    await body.tap();
+    await mark(page, ".composer textarea");
+    await page.setViewportSize({ width: 390, height: 500 });
+    await page.waitForTimeout(3600);
+    expect(await same(page, ".composer textarea")).toBe(true);
+    await expect(body).toBeFocused();
+  });
+});

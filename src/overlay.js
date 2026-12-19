@@ -10,6 +10,7 @@
   const PROJECT = script?.dataset.project ?? "app";
   const KEY = `ui-comments:${location.origin}:${PROJECT}`;
   const POLL_MS = 3000;
+  const BLUR_RENDER_MS = 300;
   const CLICK_PX = 6;
   const MAX_TEXT = 4000;
   const newClientId = () => `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -350,6 +351,8 @@
     }
   }
   let refreshing = null;
+  /** 書いている間に後へ回した、パネルの描き直しがあるか */
+  let panelStale = false;
   let lastKey = "";
   /** @param {boolean} [force] 中身が同じでもパネルを描き直す */
   function refresh(force = false) {
@@ -367,7 +370,9 @@
       const key = JSON.stringify([state.threads, state.offline, state.dispatch, drafts.length]);
       const changed = key !== lastKey;
       lastKey = key;
-      render(force || changed);
+      // スマホでは欄を作り直すとキーボードが閉じるので、パネルの欄で書いている間は描き直しを後に回す
+      if (!force && changed && typingInPanel()) { panelStale = true; render(false); }
+      else render(force || changed);
     })().finally(() => { refreshing = null; });
     return refreshing;
   }
@@ -664,6 +669,7 @@
       const active = root.activeElement;
       const focusSel = active?.classList?.contains("reply-box") ? ".reply-box" : active?.classList?.contains("edit-box") ? ".edit-box" : active?.dataset?.act === "dispatch" ? '[data-act="dispatch"]' : null;
       const keep = { reply: el.panel.querySelector(".reply-box")?.value, edit: el.panel.querySelector(".edit-box")?.value, list: el.panel.querySelector(".list")?.scrollTop, msgs: el.panel.querySelector(".msgs")?.scrollTop, view: state.view, count: currentCount() };
+      panelStale = false;
       renderPanel();
       const reply = el.panel.querySelector(".reply-box");
       const edit = el.panel.querySelector(".edit-box");
@@ -680,7 +686,18 @@
     renderBadge();
   }
   addEventListener("scroll", () => state.mode && renderMarks(), true);
-  addEventListener("resize", () => { placeFab(); render(); });
+  // パネルの中身は画面の大きさに依らないので、resize では作り直さない(スマホではキーボードの開閉で resize が起きる)
+  addEventListener("resize", () => { placeFab(); render(false); });
+  /** パネルの欄(返事・編集)で書いているか */
+  function typingInPanel() {
+    const a = root.activeElement;
+    return a?.tagName === "TEXTAREA" && el.panel.contains(a);
+  }
+  // 後に回した描き直しは、欄から離れてから行う。すぐ描き直すと、押したボタンが click の前に消えるので少し待つ
+  el.panel.addEventListener("focusout", () => {
+    if (!panelStale) return;
+    setTimeout(() => { if (panelStale && !typingInPanel()) render(); }, BLUR_RENDER_MS);
+  });
   new MutationObserver(() => { if (state.mode) requestAnimationFrame(renderMarks); }).observe(document.body ?? document.documentElement, { childList: true, subtree: true, attributes: true });
 
   placeFab();
