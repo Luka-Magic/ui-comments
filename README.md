@@ -24,9 +24,13 @@ ln -s ~/ai_agent/ui-comments ~/.claude/skills/ui-comments
 
 ## 使い方
 
+道具は共有のスキルの場所から読み込んで起動する(`package.json` に貼る形は `SKILL.md` の「プロジェクトに入れる」)。
+
 ```bash
-# サーバー(プロジェクトごとに起動。--hosts は Tailscale などの名前)
-node src/server.mjs --dir .ui-comments --port 4319 --hosts my-pc.example.ts.net
+UIC="$(readlink -f ~/.claude/skills/ui-comments)"
+# サーバー(プロジェクトごとに起動。--hosts は Tailscale などの名前。--dispatch でパネルに「送信」が出る)
+node "$UIC/src/server.mjs" --dir .ui-comments --port 4319 --hosts my-pc.example.ts.net \
+  --dispatch "$UIC/scripts/dispatch-claude.sh my-session"
 ```
 
 ```html
@@ -35,8 +39,8 @@ node src/server.mjs --dir .ui-comments --port 4319 --hosts my-pc.example.ts.net
 ```
 
 ```bash
-node src/cli.mjs list --dir .ui-comments
-node src/cli.mjs reply 3 --to <list に出る発言 ID> "右へ移しました" --fixed --commit a3f9c21 --dir .ui-comments
+node "$UIC/src/cli.mjs" list --dir .ui-comments
+node "$UIC/src/cli.mjs" reply 3 --to <list に出る発言 ID> "右へ移しました" --fixed --commit a3f9c21 --dir .ui-comments
 ```
 
 保存先(`.ui-comments/`)は git に入れない。
