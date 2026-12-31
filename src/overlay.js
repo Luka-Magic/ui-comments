@@ -12,6 +12,7 @@
   const POLL_MS = 3000;
   const BLUR_RENDER_MS = 300;
   const CLICK_PX = 6;
+  const TOUCH_SLOP_PX = 12; // 指のタップはぶれるので、ボタンのドラッグと見なすまでを広く取る
   const MAX_TEXT = 4000;
   const newClientId = () => `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   // 吹き出しのアイコン(絵文字は使わない)
@@ -148,31 +149,51 @@
     const s = el.fabWrap.style;
     if (pos) {
       const x = Math.min(Math.max(0, pos.x), innerWidth - 80);
-      const y = Math.min(Math.max(0, pos.y), innerHeight - 56);
+      const y = Math.min(Math.max(0, pos.y), innerHeight - 52);
       Object.assign(s, { left: `${x}px`, top: `${y}px`, right: "auto", bottom: "auto" });
     } else {
       Object.assign(s, { left: "auto", top: "auto", right: "24px", bottom: "132px" });
     }
   }
-  el.grip.addEventListener("pointerdown", (e) => {
-    e.preventDefault();
+  // つまみでも丸いボタンでも動かせる。丸いボタンは CLICK_PX(指は TOUCH_SLOP_PX)以上動いたらドラッグ、それより小さければクリック。
+  // ポインターを捕まえておくので、iframe の上を通っても、速く動かしても途切れない
+  let dragged = false;
+  function startDrag(e) {
+    if (e.button !== 0 || !e.isPrimary) return;
+    const handle = e.currentTarget;
     const r = el.fabWrap.getBoundingClientRect();
-    const dx = e.clientX - r.left;
-    const dy = e.clientY - r.top;
+    const from = { x: e.clientX, y: e.clientY };
+    const slop = e.pointerType === "touch" ? TOUCH_SLOP_PX : CLICK_PX;
+    dragged = false;
+    handle.setPointerCapture(e.pointerId);
     const move = (ev) => {
-      const s = el.fabWrap.style;
-      Object.assign(s, { left: `${ev.clientX - dx}px`, top: `${ev.clientY - dy}px`, right: "auto", bottom: "auto" });
+      if (!dragged && Math.hypot(ev.clientX - from.x, ev.clientY - from.y) < slop) return;
+      dragged = true;
+      el.fabWrap.classList.add("dragging");
+      const x = Math.min(Math.max(0, r.left + ev.clientX - from.x), innerWidth - r.width);
+      const y = Math.min(Math.max(0, r.top + ev.clientY - from.y), innerHeight - r.height);
+      Object.assign(el.fabWrap.style, { left: `${x}px`, top: `${y}px`, right: "auto", bottom: "auto" });
     };
-    const up = () => {
-      removeEventListener("pointermove", move, true);
-      removeEventListener("pointerup", up, true);
+    const end = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("lostpointercapture", end);
+      el.fabWrap.classList.remove("dragging");
+      if (!dragged) return;
       const b = el.fabWrap.getBoundingClientRect();
       store.set("pos", { x: Math.round(b.left), y: Math.round(b.top) });
     };
-    addEventListener("pointermove", move, true);
-    addEventListener("pointerup", up, true);
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("lostpointercapture", end); // 離したとき・取り消されたときのどちらでも届く
+  }
+  el.grip.addEventListener("pointerdown", startDrag);
+  el.fab.addEventListener("pointerdown", startDrag);
+  el.fab.addEventListener("click", (e) => {
+    const skip = dragged && e.detail > 0; // 動かした直後のクリックは押したことにしない(キーボードの操作は detail が 0)
+    dragged = false;
+    if (skip) return;
+    if (state.mode) exitMode();
+    else enterMode();
   });
-  el.fab.addEventListener("click", () => (state.mode ? exitMode() : enterMode()));
   el.banner.querySelector(".banner-exit").addEventListener("click", () => exitMode());
   el.banner.querySelector(".banner-list").addEventListener("click", () => {
     state.lowered = false;
@@ -820,8 +841,10 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--tool); o
 .c-error { margin: 0; color: var(--danger); font-size: 12px; }
 .c-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .fab-wrap { position: fixed; z-index: 2147483006; display: flex; align-items: center; gap: 4px; }
-.grip { width: 18px; height: 36px; border-radius: 6px; background: var(--grip); color: var(--grip-text); font-size: 10px; cursor: grab; touch-action: none; }
+.grip { width: 24px; height: 44px; border-radius: 6px; background: var(--grip); color: var(--grip-text); font-size: 12px; cursor: grab; touch-action: none; user-select: none; }
 .fab { width: 52px; height: 52px; border-radius: 50%; background: var(--ink); color: var(--on-ink); display: grid; place-items: center; position: relative; box-shadow: 0 6px 18px var(--shade); }
+.fab { touch-action: none; user-select: none; -webkit-touch-callout: none; }
+.fab-wrap.dragging .grip, .fab-wrap.dragging .fab { cursor: grabbing; }
 .fab.on { background: var(--tool); }
 .fab svg { width: 22px; height: 22px; }
 .badge { position: absolute; top: -4px; right: -4px; min-width: 21px; height: 21px; padding: 0 5px; border-radius: 999px; background: var(--tool); color: var(--on-ink); border: 2px solid var(--on-ink); font-size: 11px; font-weight: 700; display: grid; place-items: center; }

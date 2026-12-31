@@ -225,6 +225,29 @@ test("P17 ユーザーはボタンを動かせて、位置が残る", async ({ p
   expect(after.x).toBeLessThan(400);
 });
 
+test("丸いボタンをつかんで iframe の上を通しても動かせて、コメントの状態にはならない", async ({ page }) => {
+  await page.goto(env.url + "/");
+  await page.evaluate(() => {
+    const f = document.createElement("iframe");
+    f.srcdoc = "<body>x</body>";
+    f.style.cssText = "position:fixed;inset:0;width:100%;height:100%;border:0";
+    document.body.append(f);
+  });
+  const b = await fab(page).boundingBox();
+  await page.mouse.move(b.x + 26, b.y + 26);
+  await page.mouse.down();
+  await page.mouse.move(326, 226, { steps: 3 });
+  await page.mouse.up();
+  const after = await fab(page).boundingBox();
+  expect(Math.abs(after.x - 300)).toBeLessThan(2);
+  expect(Math.abs(after.y - 200)).toBeLessThan(2);
+  await expect(fab(page)).toHaveAttribute("aria-pressed", "false");
+  await page.mouse.move(600, 500); // 離したあとは付いてこない
+  expect((await fab(page).boundingBox()).x).toBe(after.x);
+  await fab(page).click();
+  await expect(fab(page)).toHaveAttribute("aria-pressed", "true");
+});
+
 test("P18 iPad 縦向きではパネルが全画面になり、三本線でたたむと指せる", async ({ page }) => {
   await page.setViewportSize({ width: 820, height: 1180 });
   await openMode(page);
